@@ -127,6 +127,7 @@ tfoot td{border-top:2px solid var(--navy);border-bottom:0}
 #vaMic.on{background:#c1121f;box-shadow:0 0 0 4px rgba(230,57,70,.3)}
 @media(prefers-reduced-motion:no-preference){#vaMic.on{animation:vapulse 1.2s ease-in-out infinite}@keyframes vapulse{50%{box-shadow:0 0 0 9px rgba(230,57,70,.12)}}}
 .vab{border:1px solid #c8d2dd;background:#fff;border-radius:8px;min-width:36px;height:36px;cursor:pointer;font-weight:600;color:var(--navy);display:grid;place-items:center;flex:none}
+#vaLang{width:auto;padding:0 4px;font-size:12px;min-height:36px}
 #vaSpk.off .w{display:none}#vaSpk.off{color:#9aa5b1}
 .vam{margin:0 0 8px;line-height:1.45}
 .vam.you{text-align:right;color:var(--navy);font-weight:600}
@@ -255,6 +256,7 @@ tfoot td{border-top:2px solid var(--navy);border-bottom:0}
         <input id="vaIn" type="text" autocomplete="off" placeholder="Say or type a command, e.g. “Export 40 mm pipes to Excel”" aria-label="Voice assistant command">
         <button type="button" id="vaGo" class="vab" aria-label="Run command">Go</button>
         <button type="button" id="vaSpk" class="vab" aria-pressed="true" title="Spoken replies on/off" aria-label="Spoken replies"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2.5 6v4h2.5l3.5 3V3L5 6z"/><path class="w" d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.8a6 6 0 0 1 0 8.4"/></svg></button>
+        <select id="vaLang" class="vab" title="Voice accent" aria-label="Voice accent"><option value="en-IN">LK/IN</option><option value="en-GB">UK</option><option value="en-US">US</option><option value="en-AU">AU</option></select>
         <button type="button" id="vaMin" class="vab" aria-label="Show or hide replies" title="Show or hide replies">▾</button>
       </div>
     </div>
@@ -1882,7 +1884,7 @@ async function exportPdf(pipes, title, criteria, base, opts) {
 }
 
 /* ================= Voice assistant ================= */
-const VA = { sel: null, title: '', crit: '', base: '', speak: true, rec: null, listening: false };
+const VA = { sel: null, title: '', crit: '', base: '', speak: true, rec: null, listening: false, pending: null, lang: (() => { try { return localStorage.getItem('pnlims.voiceLang') || 'en-IN'; } catch (e) { return 'en-IN'; } })() };
 const NUMW = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fourty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
 function wordsToNum(t) {
   const tk = t.split(/\s+/), out = []; let cur = null;
@@ -1897,16 +1899,126 @@ function wordsToNum(t) {
   flush();
   return out.join(' ');
 }
-function parseCmd(raw) {
+/* ================= Place / scheme name recognition (custom vocabulary + fuzzy + phonetic) ================= */
+const PLACE_VOCAB = [
+  { name: 'Scheme 12', num: 12, alias: ['scheme twelve', 'skim 12', 'skeem 12', 'scheme no 12', 'scheme number 12'] },
+  { name: 'Buttala', alias: ['butala', 'but tala', 'but allah', 'butt ala', 'buttalla', 'bootala', 'buthala', 'butthala', 'bhuttala'] },
+  { name: 'Badalkumbura', alias: ['badal kumbura', 'bada kumbura', 'badalkumbara', 'badul kumbura', 'badal kumbra', 'battle kumbura', 'badalkumbure'] },
+  { name: 'Sewanagala', alias: ['sevanagala', 'sewana gala', 'sevana gala', 'sewanagalla', 'savanagala', 'sevanagalla'] },
+  { name: 'Thanamalwila', alias: ['tanamalwila', 'thanamalvila', 'thana malwila', 'tanamalvila', 'thanamal wila', 'tana mal villa', 'thanamalwela'] },
+  { name: 'Sooriya Ara', alias: ['sooriyaara', 'suriya ara', 'surya ara', 'sooriya arra', 'soori ara', 'suriyara', 'sooriyawewa ara'] },
+  { name: 'Bibile', alias: ['bibila', 'bibili', 'bibli', 'be bill a', 'bibbile', 'beebile'] },
+  { name: 'Medagama', alias: ['meda gama', 'medagam', 'madagama', 'medagamma', 'medhagama'] },
+  { name: 'Monaragala', alias: ['moneragala', 'monaragalla', 'mona ragala', 'monera gala', 'monargala', 'monaraga la', 'monara gala'] },
+  { name: 'Okkampitiya', alias: ['okampitiya', 'ok kampitiya', 'okkam pitiya', 'okam pitiya', 'ok come pitiya', 'okkampitya'] },
+  { name: 'Madulla', alias: ['madula', 'ma dulla', 'madhulla', 'maddulla', 'mudulla'] },
+  { name: 'Wellawaya', alias: ['wellawaye', 'wellawa', 'vellawaya', 'wella waya', 'wellawaaya', 'vella vaya', 'well away a', 'wellaway'] },
+  { name: 'Siyabalanduwa', alias: ['siyambalanduwa', 'siyabalandua', 'siya balanduwa', 'siyabalan duwa', 'see ya balanduwa', 'siyabalanduva', 'siyambalandu'] }
+];
+const PLACE_STOP = new Set(('a an the all of to in on for and or with from by at as is are be me my please can you could would i want need show display highlight zoom find where map select filter only view locate see ' +
+  'export download save generate create make give get prepare report reports data pipe pipes pipeline pipelines line lines network mm millimetre millimeter diameter diameters ' +
+  'excel xlsx spreadsheet workbook sheet pdf kml kmz google earth calculate total length lengths sum how long much many km kilometre kilometres kilometer kilometers metre metres meter meters ' +
+  'replacement replace replacing complete inventory whole entire full each every per summary wise help commands what reset clear everything selected selection these those them current same it ' +
+  'hotspot hotspots hot spot spots leak leaks installed install before after since older newer than over more years year old area areas zone oic scheme schemes water supply wss ' +
+  'list tell number no new please now then also just which that this there here pvc pe di gi hdpe ac ci upvc material materials yes no ok okay').split(/\s+/));
+const SCHEME_WORD = '(?:scheme|schemes|skim|skeem|scheem|schem|skiim|sceme|scheam|sheme|skeme|skeam)';
+function phon(s) {
+  let k = String(s).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g, '');
+  k = k.replace(/ch/g, 'C').replace(/sh/g, 's').replace(/th/g, 't').replace(/dh/g, 'd').replace(/ph/g, 'p').replace(/bh/g, 'b').replace(/kh/g, 'k').replace(/gh/g, 'g')
+    .replace(/w/g, 'v').replace(/f/g, 'p').replace(/z/g, 's').replace(/q/g, 'k').replace(/x/g, 'ks').replace(/c/g, 'k').replace(/C/g, 'c')
+    .replace(/ee|ea|ie|y/g, 'i').replace(/oo|ou/g, 'u').replace(/ae|e/g, 'a').replace(/h/g, '');
+  return k.replace(/(.)\1+/g, '$1');
+}
+function lev(a, b) {
+  if (a === b) return 0; const m = a.length, n = b.length; if (!m || !n) return m || n;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j), cur = new Array(n + 1);
+  for (let i = 1; i <= m; i++) { cur[0] = i; for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); [prev, cur] = [cur, prev]; }
+  return prev[n];
+}
+const simStr = (a, b) => 1 - lev(a, b) / Math.max(a.length, b.length, 1);
+let PLACE_CACHE = null;
+function placeEntities() {
+  if (PLACE_CACHE && PLACE_CACHE.model === S.model) return PLACE_CACHE.list;
+  const areas = [...new Set([...S.model.pipes.map(p => p.areaName), ...S.model.leaks.map(l => l.area)].filter(v => v && v !== 'Not recorded'))];
+  const schemes = [...new Set(S.model.pipes.map(p => p.scheme).filter(Boolean))];
+  const list = PLACE_VOCAB.map(v => ({ name: v.name, num: v.num, keys: [v.name, ...v.alias].map(phon), raws: [v.name, ...v.alias].map(x => x.toLowerCase().replace(/[^a-z]/g, '')) }));
+  const findEnt = nm => { const k = phon(nm.replace(/[_\s]*wss$/i, '')); return list.find(e => !e.num && e.keys.some(x => x === k || (x.length > 5 && simStr(x, k) >= 0.86))); };
+  for (const a of areas) { let e = findEnt(a); if (!e) { e = { name: a, keys: [phon(a)], raws: [a.toLowerCase().replace(/[^a-z]/g, '')] }; list.push(e); } e.area = e.area || a; if (!e.keys.includes(phon(a))) e.keys.push(phon(a)); }
+  for (const s of schemes) {
+    const nm = /^\s*sch(?:eme)?\W*0*(\d{1,3})\s*$/i.exec(s);
+    if (nm) { const e = list.find(x => x.num === +nm[1]); if (e) { e.scheme = s; continue; } list.push({ name: s, num: +nm[1], scheme: s, keys: [phon(s)], raws: [] }); continue; }
+    let e = findEnt(s); if (!e) { e = { name: s.replace(/_/g, ' '), keys: [phon(s.replace(/[_\s]*wss$/i, ''))], raws: [s.toLowerCase().replace(/[^a-z]/g, '')] }; list.push(e); }
+    e.schemes = e.schemes || []; e.schemes.push(s); if (!e.scheme) e.scheme = s;
+  }
+  for (const e of list) if (e.schemes && e.schemes.length > 1) { e.scheme = e.schemes.slice().sort((a, b) => S.model.pipes.filter(p => p.scheme === b).length - S.model.pipes.filter(p => p.scheme === a).length)[0]; }
+  PLACE_CACHE = { model: S.model, list };
+  return list;
+}
+function placeTarget(e, wantScheme) {
+  if (e.num) return e.scheme ? { kind: 'scheme', value: e.scheme } : null;
+  if (wantScheme && e.scheme) return { kind: 'scheme', value: e.scheme };
+  if (e.area) return { kind: 'area', value: e.area };
+  if (e.scheme) return { kind: 'scheme', value: e.scheme };
+  return null;
+}
+function placeLabel(e, tg) { return tg ? (tg.kind === 'scheme' ? 'scheme ' + tg.value : tg.value + ' (OIC area)') : e.name; }
+/* Returns { status: 'none' | 'ok' | 'uncertain' | 'notfound', ent, target, score, cands, strip } */
+function resolvePlace(t) {
+  const ents = placeEntities(), wantScheme = new RegExp('\\b' + SCHEME_WORD + '\\b').test(t);
+  // 1) "Scheme 12" style: scheme word + number
+  const mn = new RegExp('\\b' + SCHEME_WORD + '\\s*(?:number|no|num|#)?\\s*(\\d{1,3}(?:\\s+\\d)?)\\b').exec(t);
+  if (mn) {
+    const n = +mn[1].replace(/\s+/g, ''), e = ents.find(x => x.num === n) || { name: 'Scheme ' + n, num: n };
+    const tg = placeTarget(e, true);
+    return { status: tg ? 'ok' : 'notfound', ent: e, target: tg, score: 1, cands: [], strip: mn[0] };
+  }
+  // 2) name words: n-grams of non-command words, matched by alias, phonetic key and edit distance
+  const tok = t.trim().split(/\s+/), grams = [];
+  const content = tok.map((w, i) => ({ w: w.replace(/[^a-z']/g, ''), i })).filter(x => x.w && !PLACE_STOP.has(x.w) && !/^\d/.test(x.w));
+  for (let a = 0; a < content.length; a++) for (let len = 1; len <= 4 && a + len <= content.length; len++) {
+    const seg = content.slice(a, a + len);
+    if (seg[seg.length - 1].i - seg[0].i !== len - 1) break;
+    const raw = seg.map(x => x.w).join(''); if (raw.length < 4) continue;
+    const prev = tok[seg[0].i - 1] || '', next = tok[seg[seg.length - 1].i + 1] || '';
+    grams.push({ raw, key: phon(raw), text: seg.map(x => x.w).join(' '), ctx: /^(in|at|of|for|from|around|near|inside|within)$/.test(prev) || new RegExp('^(' + SCHEME_WORD + '|area|oic|wss|division|zone)$').test(next) });
+  }
+  if (!grams.length) return { status: 'none' };
+  const scored = [];
+  for (const e of ents) {
+    let best = 0, bg = null;
+    for (const g of grams) {
+      for (let j = 0; j < e.keys.length; j++) {
+        const k = e.keys[j], r = e.raws[j] || '';
+        let s = g.raw === r ? 1 : g.key === k ? 0.95 : Math.max(simStr(g.key, k), r ? simStr(g.raw, r) - 0.03 : 0);
+        if (g.key.length < 5 && s < 0.95) s -= 0.12;
+        if (s > best) { best = s; bg = g; }
+      }
+    }
+    if (best > 0) scored.push({ e, score: best, gram: bg });
+  }
+  scored.sort((a, b) => b.score - a.score);
+  const top = scored[0], second = scored.find(x => x.e !== top.e);
+  if (!top || top.score < 0.6) return { status: 'none' };
+  const tg = placeTarget(top.e, wantScheme);
+  const cands = scored.filter(x => x.score >= 0.55).slice(0, 3).map(x => ({ ent: x.e, target: placeTarget(x.e, wantScheme), score: x.score }));
+  const clear = top.score >= 0.85 && (!second || second.score <= top.score - 0.07);
+  if (!clear && top.score < 0.75 && !top.gram.ctx) return { status: 'none' };
+  if (!clear) return { status: 'uncertain', ent: top.e, target: tg, score: top.score, cands, heard: top.gram.text };
+  return { status: tg ? 'ok' : 'notfound', ent: top.e, target: tg, score: top.score, cands, heard: top.gram.text };
+}
+
+function parseCmd(raw, opt) {
   let t = ' ' + String(raw).toLowerCase().replace(/[–—]/g, ' ').replace(/ø/g, ' ').replace(/[?!.]/g, ' ') + ' ';
   t = t.replace(/(\d),(\d{3})/g, '$1$2').replace(/[,;&+]/g, ' and ').replace(/\//g, ' and ');
   t = ' ' + wordsToNum(t.trim()) + ' ';
   t = t.replace(/(\d+)\s*-?\s*(mm|millimet(?:er|re)s?|mils?|m\.m)\b/g, '$1 mm ').replace(/\s+/g, ' ');
   const present = new Set(diaList());
   const P = { raw, t, dias: [], missing: [], formats: [], f: {} };
+  P.place = opt && opt.place ? { status: 'ok', ent: opt.place.ent, target: opt.place.target, score: 1, cands: [] } : resolvePlace(t);
+  const tn = P.place.strip ? t.replace(P.place.strip, ' ') : t;
   const reN = /\b(\d{1,4})\b(\s*mm)?/g; let m;
-  while ((m = reN.exec(t))) {
-    const v = +m[1], after = t.slice(m.index + m[0].length, m.index + m[0].length + 12), before = t.slice(Math.max(0, m.index - 14), m.index);
+  while ((m = reN.exec(tn))) {
+    const v = +m[1], after = tn.slice(m.index + m[0].length, m.index + m[0].length + 12), before = tn.slice(Math.max(0, m.index - 14), m.index);
     if (/^\s*(years?|yrs?|km|kilomet|met(er|re)s?\b|m\b|%|percent|pipes? only)/.test(after) && !m[2]) continue;
     if (/(before|after|since|than|in|from|year|older|newer|top|first)\s*$/.test(before) && !m[2]) continue;
     if (v >= 1000 && !m[2]) continue;
@@ -1921,12 +2033,9 @@ function parseCmd(raw) {
   if ((y = t.match(/\b(?:before|older than|prior to|until|up to)\s+(\d{4})\b/))) P.f.maxYear = +y[1];
   if ((y = t.match(/\b(?:after|since|newer than|from)\s+(\d{4})\b/))) P.f.minYear = +y[1];
   if ((y = t.match(/\b(?:older than|more than|over)\s+(\d{1,3})\s+years?\b/))) P.f.maxYear = thisYear - +y[1];
-  const areas = [...new Set(S.model.pipes.map(p => p.areaName).filter(Boolean))];
-  for (const a of areas) { const k = a.toLowerCase(); if (k.length > 2 && (t.includes(' ' + k + ' ') || t.includes(' ' + k.replace(/\s+/g, '') + ' '))) { P.f.area = a; break; } }
+  if (P.place.status === 'ok' && P.place.target) { if (P.place.target.kind === 'area') P.f.area = P.place.target.value; else P.f.scheme = P.place.target.value; }
   const mats = [...new Set(S.model.pipes.map(p => p.mat).filter(Boolean))];
   for (const a of mats) if (new RegExp('\\b' + a.toLowerCase().replace(/[^a-z0-9]/g, '\\W?') + '\\b').test(t)) { P.f.mat = a; break; }
-  const schemes = [...new Set(S.model.pipes.map(p => p.scheme).filter(Boolean))];
-  for (const a of schemes) { const k = a.toLowerCase().replace(/\s*wss$/, ''); if (k.length > 3 && t.includes(k)) { P.f.scheme = a; break; } }
   const has = re => re.test(t);
   P.help = has(/\b(help|what can (you|i)|commands|how do i use)\b/);
   P.reset = has(/\b(reset|clear|show (all|every|the whole|whole) (pipes?|pipelines?|network|diameters)|show everything|all diameters)\b/) && !P.dias.length;
@@ -2003,15 +2112,39 @@ async function runFormats(fmts, pipes, title, crit, base, opts) {
   }
 }
 const FMT_NAME = { xlsx: 'Excel', pdf: 'PDF', kml: 'KML' };
-async function runCmd(raw) {
+async function runCmd(raw, opt) {
   raw = String(raw || '').trim(); if (!raw) return;
   if (!S.model) { vaLog('bot', 'Data is still loading. Try again in a moment.'); return; }
-  vaLog('you', esc(raw));
-  const P = parseCmd(raw), f = P.f, ft = filterText(f);
   const say = (html, spoken, actions) => { vaLog('bot', html, actions); speak(spoken || html.replace(/<[^>]+>/g, ' ')); };
+  if (!opt) vaLog('you', esc(raw));
+  // answer to a pending "Did you mean …?" question
+  if (VA.pending && !opt) {
+    const pend = VA.pending, low = ' ' + raw.toLowerCase().replace(/[^a-z0-9 ]/g, ' ') + ' ';
+    if (/^\s*(yes|yeah|yep|yup|ya|correct|right|ok|okay|sure|confirm|do it|go ahead|that one|first one)\b/.test(low)) { VA.pending = null; return confirmPlace(pend, pend.cands[0]); }
+    if (/^\s*(no|nope|cancel|wrong|stop|neither)\b/.test(low)) { VA.pending = null; say('Cancelled. Please say the command again with the scheme or area name.'); return; }
+    const ans = resolvePlace(low);
+    if (ans.status === 'ok' && low.trim().split(/\s+/).length <= 4) { VA.pending = null; return confirmPlace(pend, { ent: ans.ent, target: ans.target }); }
+    VA.pending = null;
+  }
+  const P = parseCmd(raw, opt), f = P.f, ft = filterText(f);
+  if (P.place.status === 'uncertain') {
+    const cands = P.place.cands.filter(c => c.target);
+    if (!cands.length) { say('I heard “' + esc(P.place.heard) + '”, but it does not match any scheme or area in the data.'); return; }
+    VA.pending = { raw, cands };
+    say('I am not sure about the place name. I heard “<b>' + esc(P.place.heard) + '</b>”. Did you mean <b>' + esc(placeLabel(cands[0].ent, cands[0].target)) + '</b>?' + (cands.length > 1 ? '<div class="note">Other close matches: ' + cands.slice(1).map(c => esc(placeLabel(c.ent, c.target))).join(', ') + '</div>' : '') + '<div class="note">Say “yes”, say the correct name, or click a button.</div>',
+      'Did you mean ' + cands[0].ent.name + '? Say yes, or say the correct name.',
+      [...cands.map((c, i) => ({ label: (i ? '' : 'Yes: ') + placeLabel(c.ent, c.target), pri: !i, fn: () => { VA.pending = null; confirmPlace({ raw, cands }, c); } })), { label: 'Cancel', fn: () => { VA.pending = null; say('Cancelled.'); } }]);
+    return;
+  }
+  if (P.place.status === 'notfound') {
+    const sch = [...new Set(S.model.pipes.map(p => p.scheme).filter(Boolean))].sort();
+    say('I recognised <b>' + esc(P.place.ent.name) + '</b>, but there is no ' + esc(P.place.ent.name) + ' in the loaded data, so nothing was run.<div class="note">Schemes in the data: ' + esc(sch.join(', ') || 'none recorded') + '. Areas (OIC): ' + esc([...new Set(S.model.pipes.map(p => p.areaName).filter(Boolean))].sort().join(', ')) + '.</div>',
+      P.place.ent.name + ' was recognised, but it is not in the loaded data.');
+    return;
+  }
   const diaName = ds => ds.map(d => d ? d + ' mm' : 'unrecorded-diameter').join(' and ');
   if (P.help) {
-    say('<b>Try saying:</b><div class="vachips">' + VA_EX.map(e => '<button type="button" class="chip" data-c="' + esc(e) + '">' + esc(e) + '</button>').join('') + '</div><span class="note">You can add filters: “in Wellawaya”, “PVC”, “installed before 1995”. Diameters available: ' + diaList().filter(Boolean).join(', ') + ' mm.</span>', 'Here are some commands you can try.');
+    say('<b>Try saying:</b><div class="vachips">' + VA_EX.map(e => '<button type="button" class="chip" data-c="' + esc(e) + '">' + esc(e) + '</button>').join('') + '</div><span class="note">You can add filters: “in Wellawaya”, “Sewanagala scheme”, “PVC”, “installed before 1995”. Scheme and area names are matched even if slightly mis-heard; if unsure I will ask you to confirm. Diameters available: ' + diaList().filter(Boolean).join(', ') + ' mm.</span>', 'Here are some commands you can try.');
     bindChips(); return;
   }
   if (P.missing.length && !P.dias.length && !P.eachDia && !P.inventory) {
@@ -2085,11 +2218,17 @@ async function runCmd(raw) {
   say(html, spoken, selActions(pipes, title, crit, base));
   if (fmts.length) await runFormats(fmts, pipes, title, crit, base);
 }
+function confirmPlace(pend, c) {
+  vaLog('you', esc(placeLabel(c.ent, c.target)) + ' ✓');
+  return runCmd(pend.raw, { place: { ent: c.ent, target: c.target } });
+}
 const VA_EX = ['Show all 32 mm pipelines', 'Export 40 mm pipeline data to Excel', 'Calculate the total length of 110 mm pipes', 'Generate a pipe replacement report for 32 mm and 40 mm pipelines', 'Export selected pipelines as KML', 'Show all 160 mm pipelines on the map', 'Generate a complete pipeline inventory report', 'Calculate the total pipeline length for each diameter', 'Export all 40 mm pipeline data', 'Show 63 mm PVC pipes in Buttala installed before 2000'];
 function bindChips() { document.querySelectorAll('#vaLog .chip:not([data-b])').forEach(c => { c.dataset.b = 1; c.addEventListener('click', () => runCmd(c.dataset.c)); }); }
 function initVoice() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const mic = $('#vaMic'), inp = $('#vaIn');
+  const ls = $('#vaLang'); ls.value = VA.lang;
+  ls.addEventListener('change', () => { VA.lang = ls.value; try { localStorage.setItem('pnlims.voiceLang', VA.lang); } catch (e) { } if (VA.rec) VA.rec.lang = VA.lang; toast('Voice accent set to ' + ls.options[ls.selectedIndex].text); });
   $('#vaGo').addEventListener('click', () => { const v = inp.value; inp.value = ''; runCmd(v); });
   inp.addEventListener('keydown', e => { if (e.key === 'Enter') { const v = inp.value; inp.value = ''; runCmd(v); } });
   inp.addEventListener('focus', () => { if (!$('#vaLog').children.length) runCmd('help'); });
@@ -2098,7 +2237,8 @@ function initVoice() {
   $('#btnVoice').addEventListener('click', () => { $('#vaBox').classList.add('open'); if (SR) toggleMic(); else inp.focus(); });
   if (!SR) { mic.disabled = true; mic.title = 'Voice input needs Chrome or Edge. You can type commands instead.'; return; }
   const rec = new SR(); VA.rec = rec;
-  rec.lang = 'en-US'; rec.interimResults = true; rec.maxAlternatives = 4; rec.continuous = false;
+  rec.lang = VA.lang; rec.interimResults = true; rec.maxAlternatives = 5; rec.continuous = false;
+  biasRecognizer(rec);
   rec.onstart = () => { VA.listening = true; mic.classList.add('on'); inp.placeholder = 'Listening… speak your command'; };
   rec.onend = () => { VA.listening = false; mic.classList.remove('on'); inp.placeholder = 'Say or type a command, e.g. “Export 40 mm pipes to Excel”'; };
   rec.onerror = e => { toast(e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'Microphone permission was blocked. Allow the microphone for this site, or type the command.' : e.error === 'network' ? 'Voice recognition needs an internet connection.' : e.error === 'no-speech' ? 'No speech heard. Click the microphone and try again.' : 'Voice error: ' + e.error, 6000); };
@@ -2106,12 +2246,22 @@ function initVoice() {
     const res = e.results[e.results.length - 1];
     if (!res.isFinal) { inp.value = res[0].transcript; return; }
     const alts = [...res].map(a => a.transcript);
-    let best = alts[0];
-    for (const a of alts) { const p = parseCmd(a); if (p.dias.length || p.eachDia || p.inventory || p.help || p.reset) { best = a; break; } }
+    // re-rank alternatives: prefer ones that contain a known scheme/area name and a valid command
+    let best = alts[0], bs = -1;
+    alts.forEach((a, i) => {
+      const p = parseCmd(a), pl = p.place;
+      const sc = (pl.status === 'ok' ? 2 + pl.score : pl.status === 'uncertain' ? pl.score : pl.status === 'notfound' ? 1 : 0) + (p.dias.length ? 1 : 0) + (p.eachDia || p.inventory || p.help || p.reset || p.export || p.show || p.length ? 0.5 : 0) - i * 0.05;
+      if (sc > bs) { bs = sc; best = a; }
+    });
     inp.value = ''; runCmd(best);
   };
   mic.addEventListener('click', toggleMic);
   document.addEventListener('keydown', e => { if (e.altKey && (e.key === 'v' || e.key === 'V')) { e.preventDefault(); $('#vaBox').classList.add('open'); toggleMic(); } });
+}
+function biasRecognizer(rec) {
+  const names = PLACE_VOCAB.map(v => v.name).concat(['scheme', 'pipeline', 'millimetre', 'Excel', 'PDF', 'KML']);
+  try { const GL = window.SpeechGrammarList || window.webkitSpeechGrammarList; if (GL) { const g = new GL(); g.addFromString('#JSGF V1.0; grammar places; public <place> = ' + names.map(n => n.toLowerCase()).join(' | ') + ' ;', 1); rec.grammars = g; } } catch (e) { }
+  try { if (window.SpeechRecognitionPhrase) rec.phrases = names.map(n => new SpeechRecognitionPhrase(n, 5)); } catch (e) { }
 }
 function toggleMic() {
   if (!VA.rec) { $('#vaIn').focus(); return; }

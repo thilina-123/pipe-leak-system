@@ -17,6 +17,8 @@ Header එකේ **Voice assistant** button එක (හෝ map එකේ රත�
 - "Calculate the total pipeline length for each diameter"
 - Filters: "… in Wellawaya", "… PVC", "… installed before 1995", "… older than 30 years"
 
+Scheme / area නම් (Buttala, Badalkumbura, Sewanagala, Thanamalwila, Sooriya Ara, Bibile, Medagama, Monaragala, Okkampitiya, Madulla, Wellawaya, Siyabalanduwa, Scheme 12) ටිකක් වැරදියට ඇහුණත් fuzzy / phonetic matching එකෙන් හඳුනාගන්නවා. විශ්වාස නැත්නම් "Did you mean …?" කියලා අහනවා. Accent එක (LK/IN, UK, US) voice bar එකෙන් තෝරන්න පුළුවන්.
+
 Voice එකට Chrome හෝ Edge ඕනේ (microphone permission දෙන්න). Commands type කරන්නත් පුළුවන්.
 
 ## Data update කරන විදිහ (code වෙනස් කරන්න ඕනේ නැහැ)
