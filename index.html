@@ -82,7 +82,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:#f2fafb}
 .warn{background:#fff6e9;border-left:3px solid var(--amber);padding:8px 10px;border-radius:4px;font-size:12.5px;margin:6px 0}
 .ok{background:#e9f7f8;border-left:3px solid var(--teal);padding:8px 10px;border-radius:4px;font-size:12.5px;margin:6px 0}
 .dsw{display:inline-block;width:14px;height:6px;border-radius:2px;margin-right:6px;vertical-align:middle}
-.dtab td{vertical-align:middle}.dtab input{width:17px;height:17px;accent-color:var(--teal)}
+.dtab td{vertical-align:middle}.dtab td:nth-child(2){white-space:nowrap}.dtab input{width:17px;height:17px;accent-color:var(--teal)}
 .act{white-space:nowrap}.mini{border:1px solid #c8d2dd;background:#fff;border-radius:5px;padding:3px 6px;font-size:11.5px;cursor:pointer;margin-left:3px;min-height:28px}
 .mini:hover{border-color:var(--teal);color:#0f8d9c}
 tfoot td{border-top:2px solid var(--navy);border-bottom:0}
@@ -90,7 +90,7 @@ tfoot td{border-top:2px solid var(--navy);border-bottom:0}
 .btn:disabled{opacity:.45;cursor:not-allowed}
 .lgd{max-height:38vh;overflow:auto;margin:2px 0}
 #legend label.lr{cursor:pointer}#legend label.lr input{width:15px;height:15px;margin:0;accent-color:var(--teal)}
-.tabs button{padding:11px 4px;font-size:12.5px}
+.tabs button{padding:11px 3px;font-size:12px}
 #gBadge{left:50%;transform:translateX(-50%);bottom:26px;padding:5px 8px;display:none;align-items:center;gap:8px;font-size:11.5px;max-width:min(460px,70%);background:rgba(255,255,255,.93)}
 .glogo{font:600 15px Arial,sans-serif;letter-spacing:-.3px;color:#4285f4}
 #gBadge button{border:1px solid #c8d2dd;background:#fff;border-radius:5px;font-size:11px;padding:2px 7px;cursor:pointer}
@@ -213,6 +213,7 @@ tfoot td{border-top:2px solid var(--navy);border-bottom:0}
       <button data-t="ar" type="button">Areas</button>
       <button data-t="dm" type="button">Diameter</button>
       <button data-t="pp" type="button">Pipes</button>
+      <button data-t="bf" type="button">Buffers</button>
       <button data-t="dt" type="button">Data</button>
     </nav>
     <section class="pane on" id="p-ov"></section>
@@ -220,6 +221,7 @@ tfoot td{border-top:2px solid var(--navy);border-bottom:0}
     <section class="pane" id="p-ar"></section>
     <section class="pane" id="p-dm"></section>
     <section class="pane" id="p-pp"></section>
+    <section class="pane" id="p-bf"></section>
     <section class="pane" id="p-dt"></section>
   </aside>
   <div id="mapwrap">
@@ -242,6 +244,7 @@ tfoot td{border-top:2px solid var(--navy);border-bottom:0}
       <label><input type="checkbox" id="lyHs" checked> Hotspot cells</label>
       <label><input type="checkbox" id="lyLeak"> Leak points</label>
       <label><input type="checkbox" id="lyPipe" checked> Pipe network</label>
+      <label><input type="checkbox" id="lyBuf"> Scheme buffers</label>
       <label id="lyBndWrap" style="display:none"><input type="checkbox" id="lyBnd" checked> Boundaries</label>
       <div class="hd">Colour pipes by</div>
       <select id="pipeColor" aria-label="Colour pipes by"><option value="dia">Diameter</option><option value="leaks">Leaks per km</option><option value="year">Installation year</option></select>
@@ -902,7 +905,7 @@ function rebuild() {
       $('#dsLabel').textContent = (lbl || 'No data') + ' · ' + fmt(S.model.pipes.length) + ' pipes · ' + fmt(S.model.leaks.length) + ' leaks' + (S.dataStamp && !isNaN(S.dataStamp) ? ' · data updated ' + S.dataStamp.toISOString().slice(0, 10) : '');
       $('#dsLabel').title = $('#dsLabel').textContent;
       buildFilterOptions();
-      S.diaOn = new Set(diaList()); S.diaDetail = null;
+      S.diaOn = new Set(diaList()); S.diaDetail = null; BUF.stats = null;
       drawPipes(true);
       recompute();
       fitAll();
@@ -1073,7 +1076,7 @@ function renderData() {
   $('#dUp').addEventListener('click', openUpload);
   $('#dReset').addEventListener('click', () => { loadDefault(); toast('Demo data restored'); });
 }
-function renderAll() { renderOverview(); renderHotspots(); renderAreas(); renderDiameter(); renderPipes(); renderData(); renderLegend(); }
+function renderAll() { renderOverview(); renderHotspots(); renderAreas(); renderDiameter(); renderPipes(); renderData(); renderLegend(); if (BUF.stats) { bufCompute(); bufDraw(); } renderBuffers(); }
 
 /* ================= Map ================= */
 let map, cv, layers = {}, bmLayer, bmLabels;
@@ -1115,6 +1118,8 @@ function initMap() {
   $('#tLocate').addEventListener('click', toggleLocate);
   $('#tSelect').addEventListener('click', toggleSelect);
   map.on('zoomend', drawLeakRadius);
+  map.on('zoomend', bufRestyle);
+  $('#lyBuf').addEventListener('change', e => { BUF.on = e.target.checked; if (BUF.on && !BUF.stats) bufRefresh(); else { bufDraw(); renderBuffers(); } });
   map.on('moveend', updateImgInfo);
   map.on('moveend', googleAttribution);
 }
@@ -2267,6 +2272,113 @@ function toggleMic() {
   if (!VA.rec) { $('#vaIn').focus(); return; }
   if (VA.listening) { VA.rec.stop(); return; }
   try { if (window.speechSynthesis) speechSynthesis.cancel(); VA.rec.start(); } catch (e) { }
+}
+
+
+/* ================= Scheme service-area buffers ================= */
+const BUF = { on: false, dist: 300, by: 'scheme', hidden: new Set(['Not recorded']), stats: null, panes: {}, lines: [] };
+const BUF_COL = ['#e6194b', '#3cb44b', '#4363d8', '#f58231', '#911eb4', '#0fb5c9', '#f032e6', '#8fbf1f', '#469990', '#9a6324', '#800000', '#808000', '#000075', '#e88bb0', '#d4b106', '#2f8f5b'];
+function bufGroups() {
+  const m = new Map();
+  for (const p of S.model.pipes) { const k = (BUF.by === 'scheme' ? p.scheme : p.areaName) || 'Not recorded'; if (!m.has(k)) m.set(k, []); m.get(k).push(p); }
+  const keys = [...m.keys()].sort((a, b) => (a === 'Not recorded') - (b === 'Not recorded') || a.localeCompare(b));
+  return keys.map((k, i) => ({ key: k, pipes: m.get(k), color: k === 'Not recorded' ? '#8a96a3' : BUF_COL[i % BUF_COL.length] }));
+}
+function bufCompute() {
+  const groups = bufGroups(), d = BUF.dist, cell = Math.max(20, d / 6), rad = Math.PI / 180;
+  const lat0 = S.model.lat0, kx = 111320 * Math.cos(lat0 * rad), ky = 110574, d2 = d * d;
+  let lon0 = Infinity, la0 = Infinity; for (const p of S.model.pipes) for (const r of p.g) for (const q of r) { if (q[0] < lon0) lon0 = q[0]; if (q[1] < la0) la0 = q[1]; }
+  lon0 -= 0.1; la0 -= 0.1;
+  const X = q => (q[0] - lon0) * kx, Y = q => (q[1] - la0) * ky, KEY = (i, j) => i * 1048576 + j;
+  for (const g of groups) {
+    const cells = new Set();
+    for (const p of g.pipes) for (const r of p.g) for (let s = 1; s < r.length; s++) {
+      const ax = X(r[s - 1]), ay = Y(r[s - 1]), bx = X(r[s]), by = Y(r[s]), dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+      const i0 = Math.floor((Math.min(ax, bx) - d) / cell), i1 = Math.floor((Math.max(ax, bx) + d) / cell), j0 = Math.floor((Math.min(ay, by) - d) / cell), j1 = Math.floor((Math.max(ay, by) + d) / cell);
+      for (let i = i0; i <= i1; i++) { const cx = (i + 0.5) * cell; for (let j = j0; j <= j1; j++) {
+        const k = KEY(i, j); if (cells.has(k)) continue;
+        const cy = (j + 0.5) * cell; let t = L2 ? ((cx - ax) * dx + (cy - ay) * dy) / L2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const ex = ax + t * dx - cx, ey = ay + t * dy - cy; if (ex * ex + ey * ey <= d2) cells.add(k);
+      } }
+    }
+    g.area = cells.size * cell * cell / 1e6;
+    g.len = g.pipes.reduce((s, p) => s + p.len, 0);
+    g.leaks = 0;
+    for (const l of S.leaksF) if (l.c && cells.has(KEY(Math.floor(X(l.c) / cell), Math.floor(Y(l.c) / cell)))) g.leaks++;
+    g.ownLeaks = g.pipes.reduce((s, p) => s + (S.pipeCnt.get(p.i) || 0), 0);
+  }
+  BUF.stats = groups; BUF.cell = cell;
+  return groups;
+}
+function bufWeight() {
+  if (!map) return 1;
+  const mpp = 156543.03392 * Math.cos(S.model.lat0 * Math.PI / 180) / Math.pow(2, map.getZoom());
+  return Math.max(1, Math.min(6000, 2 * BUF.dist / mpp));
+}
+function bufDraw() {
+  if (!map) return;
+  if (layers.buf) map.removeLayer(layers.buf); layers.buf = null; BUF.lines = [];
+  if (!BUF.on || !BUF.stats) return;
+  const g = L.layerGroup(), w = bufWeight();
+  BUF.stats.forEach((grp, i) => {
+    if (BUF.hidden.has(grp.key)) return;
+    const pn = 'buf' + i;
+    if (!BUF.panes[pn]) { const el = map.createPane(pn); el.style.zIndex = 395; el.style.opacity = 0.32; el.style.pointerEvents = 'none'; BUF.panes[pn] = L.canvas({ pane: pn, padding: 0.6 }); }
+    for (const p of grp.pipes) {
+      const pl = L.polyline(p.g.map(r => r.map(q => [q[1], q[0]])), { renderer: BUF.panes[pn], pane: pn, color: grp.color, weight: w, opacity: 1, lineCap: 'round', lineJoin: 'round', interactive: false });
+      BUF.lines.push(pl); g.addLayer(pl);
+    }
+  });
+  layers.buf = g; g.addTo(map);
+}
+function bufRestyle() { if (!BUF.on || !BUF.lines.length) return; const w = bufWeight(); for (const l of BUF.lines) l.setStyle({ weight: w }); }
+async function bufRefresh(draw) {
+  busy(true);
+  await new Promise(r => setTimeout(r, 20));
+  try { bufCompute(); if (draw !== false) bufDraw(); } catch (e) { console.error(e); toast('Buffer error: ' + e.message, 6000); }
+  busy(false);
+  renderBuffers();
+}
+function renderBuffers() {
+  const el = $('#p-bf'); if (!el || !S.model) return;
+  const st = BUF.stats;
+  let h = '<h2>' + (BUF.by === 'scheme' ? 'Scheme' : 'Area') + ' service-area buffers</h2><p class="note">Shaded zone = all land within the buffer distance of that ' + (BUF.by === 'scheme' ? 'scheme’s' : 'area’s') + ' pipes. Each one can be shown or hidden on its own.</p>' +
+    '<div class="filters"><label>Buffer distance (m)<input type="number" id="bfDist" min="10" max="5000" step="10" value="' + BUF.dist + '"></label>' +
+    '<label>Group pipes by<select id="bfBy"><option value="scheme"' + (BUF.by === 'scheme' ? ' selected' : '') + '>Scheme (SCHEME field)</option><option value="area"' + (BUF.by === 'area' ? ' selected' : '') + '>OIC area</option></select></label>' +
+    '<label class="full" style="flex-direction:row;align-items:center;gap:8px;font-size:13px;color:var(--ink)"><input type="checkbox" id="bfOn"' + (BUF.on ? ' checked' : '') + ' style="width:18px;height:18px;accent-color:var(--teal)"> Show buffers on the map</label></div>';
+  if (!st) h += '<p><button class="btn pri" type="button" id="bfGo">Calculate ' + BUF.dist + ' m buffers</button></p>';
+  else {
+    const shown = st.filter(g => !BUF.hidden.has(g.key));
+    h += '<div class="seg" style="margin-top:10px"><button type="button" id="bfAll">Show all</button><button type="button" id="bfNone">Hide all</button></div>' +
+      '<table class="dtab"><thead><tr><th></th><th>' + (BUF.by === 'scheme' ? 'Scheme' : 'Area') + '</th><th class="n">Pipe km</th><th class="n">Buffer km²</th><th class="n">Leaks in buffer</th><th></th></tr></thead><tbody>' +
+      st.map((g, i) => '<tr><td><input type="checkbox" data-bf="' + i + '"' + (BUF.hidden.has(g.key) ? '' : ' checked') + ' aria-label="Show ' + esc(g.key) + ' buffer"></td><td><span class="dsw" style="background:' + g.color + ';height:10px"></span>' + esc(g.key) + '</td><td class="n">' + fmt(g.len / 1000, 2) + '</td><td class="n"><b>' + fmt(g.area, 2) + '</b></td><td class="n">' + fmt(g.leaks) + '</td><td class="n act"><button type="button" class="mini" data-bz="' + i + '">Zoom</button></td></tr>').join('') +
+      '</tbody><tfoot><tr><td></td><td><b>Shown (' + shown.length + ')</b></td><td class="n"><b>' + fmt(shown.reduce((s, g) => s + g.len, 0) / 1000, 2) + '</b></td><td class="n"><b>' + fmt(shown.reduce((s, g) => s + g.area, 0), 2) + '</b></td><td class="n"><b>' + fmt(shown.reduce((s, g) => s + g.leaks, 0)) + '</b></td><td></td></tr></tfoot></table>' +
+      '<p class="note">Area is measured on a ' + Math.round(BUF.cell) + ' m grid (about ±2%). Where two buffers overlap, the shared land is counted in both. “Leaks in buffer” counts every leak point inside the zone, using the current filters.</p>' +
+      (BUF.by === 'scheme' ? '<div class="warn">Only ' + fmt(S.model.pipes.filter(p => p.scheme).length) + ' of ' + fmt(S.model.pipes.length) + ' pipes have a scheme name. Pipes without one are in “Not recorded” (hidden by default). Choose “OIC area” to cover the whole network.</div>' : '') +
+      '<p class="btnrow"><button class="btn pri" type="button" id="bfX">Export buffer summary (Excel)</button></p>';
+  }
+  el.innerHTML = h;
+  const re = () => { BUF.stats = null; bufRefresh(); };
+  $('#bfDist').addEventListener('change', e => { const v = Math.round(+e.target.value); if (v >= 10 && v <= 5000) { BUF.dist = v; re(); } else e.target.value = BUF.dist; });
+  $('#bfBy').addEventListener('change', e => { BUF.by = e.target.value; BUF.hidden = new Set(['Not recorded']); for (const k in BUF.panes) { } re(); });
+  $('#bfOn').addEventListener('change', e => { BUF.on = e.target.checked; $('#lyBuf').checked = BUF.on; if (BUF.on && !BUF.stats) bufRefresh(); else bufDraw(); });
+  if ($('#bfGo')) $('#bfGo').addEventListener('click', () => { BUF.on = true; $('#lyBuf').checked = true; bufRefresh(); });
+  if (!st) return;
+  el.querySelectorAll('input[data-bf]').forEach(c => c.addEventListener('change', () => { const g = st[+c.dataset.bf]; c.checked ? BUF.hidden.delete(g.key) : BUF.hidden.add(g.key); bufDraw(); renderBuffers(); }));
+  el.querySelectorAll('button[data-bz]').forEach(b => b.addEventListener('click', () => { const g = st[+b.dataset.bz]; BUF.hidden.delete(g.key); if (!BUF.on) { BUF.on = true; $('#lyBuf').checked = true; } bufDraw(); renderBuffers(); fitPipes(g.pipes); }));
+  $('#bfAll').addEventListener('click', () => { BUF.hidden.clear(); bufDraw(); renderBuffers(); });
+  $('#bfNone').addEventListener('click', () => { st.forEach(g => BUF.hidden.add(g.key)); bufDraw(); renderBuffers(); });
+  $('#bfX').addEventListener('click', async () => {
+    busy(true);
+    try {
+      const sub = 'Prepared ' + today() + ' · Buffer distance ' + BUF.dist + ' m around pipes · grouped by ' + (BUF.by === 'scheme' ? 'scheme' : 'OIC area') + ' · area on a ' + Math.round(BUF.cell) + ' m grid';
+      const data = await Core.xlsx([{ name: 'Buffers', title: (BUF.by === 'scheme' ? 'Scheme' : 'Area') + ' service-area buffers (' + BUF.dist + ' m)', sub, cols: [{ h: BUF.by === 'scheme' ? 'Scheme' : 'OIC area', w: 24 }, { h: 'Pipe segments', w: 12, f: 'int' }, { h: 'Pipe length (km)', w: 14, f: 'dec' }, { h: 'Buffer area (km²)', w: 15, f: 'dec' }, { h: 'Leaks inside buffer', w: 15, f: 'int' }, { h: 'Leaks on own pipes', w: 15, f: 'int' }],
+        rows: [...st.map(g => [g.key, g.pipes.length, +(g.len / 1000).toFixed(3), +g.area.toFixed(3), g.leaks, g.ownLeaks]), { total: true, cells: ['TOTAL', st.reduce((s, g) => s + g.pipes.length, 0), +(st.reduce((s, g) => s + g.len, 0) / 1000).toFixed(3), +st.reduce((s, g) => s + g.area, 0).toFixed(3), '', st.reduce((s, g) => s + g.ownLeaks, 0)] }] }]);
+      const name = 'Service_Area_Buffers_' + BUF.dist + 'm_' + today() + '.xlsx';
+      if (await saveFile(name, data, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')) toast('Excel exported: ' + name);
+    } catch (e) { console.error(e); toast('Export failed: ' + e.message, 6000); }
+    busy(false);
+  });
 }
 
 /* ================= Shell ================= */
