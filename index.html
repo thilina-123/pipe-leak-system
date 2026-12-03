@@ -2292,13 +2292,13 @@ async function loadDefault() {
   const lbl = $('#dsLabel');
   try {
     lbl.textContent = 'Loading network data…';
-    const r = await fetch(DATA_URL + '?t=' + Date.now(), { cache: 'no-store' });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
+    let r = null, url = DATA_URL;
+    for (const u of [DATA_URL, 'data/network.json']) { try { r = await fetch(u + '?t=' + Date.now(), { cache: 'no-store' }); if (r.ok) { url = u; break; } } catch (e) { r = null; } }
+    if (!r || !r.ok) throw new Error(r ? 'HTTP ' + r.status : 'network error');
     const total = +r.headers.get('Content-Length') || 0, rd = r.body.getReader(), parts = []; let got = 0;
     for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; lbl.textContent = 'Loading network data… ' + (got / 1048576).toFixed(1) + (total ? ' / ' + (total / 1048576).toFixed(1) : '') + ' MB'; }
     const buf = new Uint8Array(got); let o = 0; for (const p of parts) { buf.set(p, o); o += p.length; }
-    const files = await Core.unzip(buf.buffer);
-    const ls = Core.readLayers(files, window.proj4).map(prepLayer);
+    const ls = url.endsWith('.json') ? JSON.parse(new TextDecoder().decode(buf)).map(l => prepLayer(Object.assign({}, l, { role: null, map: null }))) : Core.readLayers(await Core.unzip(buf.buffer), window.proj4).map(prepLayer);
     if (!ls.length) throw new Error('no shapefiles inside ' + DATA_URL);
     const lm = r.headers.get('Last-Modified');
     S.dataStamp = lm ? new Date(lm) : null;
