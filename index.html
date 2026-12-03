@@ -246,6 +246,9 @@ tfoot td{border-top:2px solid var(--navy);border-bottom:0}
       <label><input type="checkbox" id="lyPipe" checked> Pipe network</label>
       <label><input type="checkbox" id="lyBuf"> Scheme buffers</label>
       <label id="lyBndWrap" style="display:none"><input type="checkbox" id="lyBnd" checked> Boundaries</label>
+      <div class="hd">Heatmap colours</div>
+      <select id="heatPal" aria-label="Heatmap colours"></select>
+      <div id="heatPrev" class="heatbar" aria-hidden="true"></div>
       <div class="hd">Colour pipes by</div>
       <select id="pipeColor" aria-label="Colour pipes by"><option value="dia">Diameter</option><option value="leaks">Leaks per km</option><option value="year">Installation year</option></select>
       <div id="imgInfo" role="status"></div>
@@ -869,7 +872,7 @@ const KEY_LABEL = { id: 'ID', diameter: 'Diameter', year: 'Install year', scheme
 const S = {
   pipeLayers: [], leakLayers: [], bndLayers: [], model: null, res: null, leaksF: [], pipesF: [],
   filt: { area: '', type: '', cat: '', y0: '', y1: '' }, cell: 500, min: 5, heatR: 18,
-  bm: 'sat', pipeColor: 'dia', diaOn: new Set(), diaDetail: null, rep: { dias: new Set([32, 40]), area: '', mat: '', maxYear: '' }, tab: 'ov', areaView: 'area', sel: null, selHs: null, pipeCnt: new Map(), bndStats: null
+  bm: 'sat', heatPal: (() => { try { return localStorage.getItem('pnlims.heatPal') || 'classic'; } catch (e) { return 'classic'; } })(), pipeColor: 'dia', diaOn: new Set(), diaDetail: null, rep: { dias: new Set([32, 40]), area: '', mat: '', maxYear: '' }, tab: 'ov', areaView: 'area', sel: null, selHs: null, pipeCnt: new Map(), bndStats: null
 };
 
 /* ================= Data loading ================= */
@@ -1113,6 +1116,9 @@ function initMap() {
   const tog = (id, key) => $(id).addEventListener('change', e => { const l = layers[key]; if (!l) return; e.target.checked ? (l.addTo(map), sendBack(key)) : map.removeLayer(l); });
   tog('#lyHeat', 'heat'); tog('#lyHs', 'hs'); tog('#lyLeak', 'leaks'); tog('#lyPipe', 'pipes'); tog('#lyBnd', 'bnd');
   $('#pipeColor').addEventListener('change', e => { S.pipeColor = e.target.value; drawPipes(false); renderLegend(); });
+  const hp = $('#heatPal'); hp.innerHTML = Object.entries(HEAT_PAL).map(([k, v]) => '<option value="' + k + '">' + v.n + '</option>').join(''); if (!HEAT_PAL[S.heatPal]) S.heatPal = 'classic'; hp.value = S.heatPal;
+  const hpPrev = () => { $('#heatPrev').style.background = heatCss(S.heatPal); }; hpPrev();
+  hp.addEventListener('change', e => { S.heatPal = e.target.value; try { localStorage.setItem('pnlims.heatPal', S.heatPal); } catch (er) { } hpPrev(); drawHeat(); renderLegend(); if (!$('#lyHeat').checked) { $('#lyHeat').checked = true; if (layers.heat) layers.heat.addTo(map); } });
   $('#tFit').addEventListener('click', fitAll);
   $('#gKeyBtn').addEventListener('click', () => askGoogleKey(BM[S.bm].google ? S.bm : 'gsat'));
   $('#tLocate').addEventListener('click', toggleLocate);
@@ -1317,11 +1323,17 @@ function drawLeaks() {
   drawLeakRadius();
 }
 function drawLeakRadius() { if (!map || !S.leakMarkers) return; const z = map.getZoom(), r = z >= 16 ? 7 : z >= 14 ? 5.5 : z >= 12 ? 4 : 3; S.leakMarkers.eachLayer(m => m.setRadius(r)); }
+const HEAT_PAL = {
+  classic: { n: 'Blue → Red (classic)', g: { 0.15: '#2c7bb6', 0.35: '#00a6ca', 0.5: '#90eb9d', 0.65: '#f9d057', 0.8: '#f29e2e', 1: '#d7191c' } },
+  inferno: { n: 'Purple → Yellow (inferno)', g: { 0.1: '#1b0c41', 0.3: '#4a0c6b', 0.5: '#a52c60', 0.7: '#ed6925', 0.85: '#fbb61a', 1: '#fcffa4' } },
+  fire: { n: 'Yellow → Dark red (fire)', g: { 0.15: '#ffffb2', 0.35: '#fecc5c', 0.55: '#fd8d3c', 0.75: '#f03b20', 1: '#9e0016' } }
+};
+const heatCss = k => 'linear-gradient(90deg,' + Object.entries(HEAT_PAL[k].g).sort((a, b) => a[0] - b[0]).map(([o, c]) => c + ' ' + Math.round(o * 100) + '%').join(',') + ')';
 function drawHeat() {
   if (!map) return;
   if (!L.heatLayer) { if (!drawHeat.w) { drawHeat.w = 1; toast('Heatmap library did not load; hotspot cells are still shown.'); } return; }
   const pts = S.leaksF.filter(l => l.c).map(l => [l.c[1], l.c[0], 1]);
-  addLayer('heat', L.heatLayer(pts, { radius: S.heatR, blur: Math.round(S.heatR * 0.85), maxZoom: 13, minOpacity: 0.35, gradient: { 0.15: '#2c7bb6', 0.35: '#00a6ca', 0.5: '#90eb9d', 0.65: '#f9d057', 0.8: '#f29e2e', 1: '#d7191c' } }), '#lyHeat');
+  addLayer('heat', L.heatLayer(pts, { radius: S.heatR, blur: Math.round(S.heatR * 0.85), maxZoom: 13, minOpacity: 0.35, gradient: HEAT_PAL[S.heatPal].g }), '#lyHeat');
 }
 function drawHotspots() {
   if (!map) return;
@@ -1356,7 +1368,7 @@ function drawBoundaries() {
 }
 function renderLegend() {
   if (!HAS_L) return;
-  let h = '<b style="color:#0b2545">Leak heatmap</b><div class="heatbar"></div><div style="display:flex;justify-content:space-between;font-size:11px;color:#5b6b7f"><span>Fewer</span><span>More leaks</span></div>';
+  let h = '<b style="color:#0b2545">Leak heatmap</b><div class="heatbar" style="background:' + heatCss(S.heatPal) + '"></div><div style="display:flex;justify-content:space-between;font-size:11px;color:#5b6b7f"><span>Fewer</span><span>More leaks</span></div>';
   h += '<div style="margin-top:6px"><b style="color:#0b2545">Pipes · ' + ({ dia: 'diameter', leaks: 'leak count', year: 'install year' }[S.pipeColor]) + '</b></div>';
   if (S.pipeColor === 'dia' && S.model) {
     h += '<div class="lgd">' + diaList().map(d => '<label class="lr"><input type="checkbox" data-dv="' + d + '"' + (S.diaOn.has(d) ? ' checked' : '') + '><span class="sw" style="height:4px;background:' + (d ? diaColor(d) : 'repeating-linear-gradient(90deg,#9aa5b1 0 4px,transparent 4px 7px)') + '"></span>' + (d ? d + ' mm' : 'Not recorded') + '</label>').join('') + '</div>';
