@@ -4,6 +4,21 @@ GIS web system: leak heatmap, hotspot analysis, pipe diameter layers, pipe repla
 
 **Live site:** https://thilina-123.github.io/pipe-leak-system/
 
+## Voice assistant (Voice-controlled data retrieval)
+
+Header එකේ **Voice assistant** button එක (හෝ map එකේ රතු mic button එක, shortcut **Alt+V**) click කරලා ඉංග්‍රීසියෙන් කියන්න:
+
+- "Show all 32 mm pipelines"
+- "Export 40 mm pipeline data to Excel" / "… to PDF" / "… as KML"
+- "Calculate the total length of 110 mm pipes"
+- "Generate a pipe replacement report for 32 mm and 40 mm pipelines"
+- "Export selected pipelines as KML"
+- "Generate a complete pipeline inventory report"
+- "Calculate the total pipeline length for each diameter"
+- Filters: "… in Wellawaya", "… PVC", "… installed before 1995", "… older than 30 years"
+
+Voice එකට Chrome හෝ Edge ඕනේ (microphone permission දෙන්න). Commands type කරන්නත් පුළුවන්.
+
 ## Data update කරන විදිහ (code වෙනස් කරන්න ඕනේ නැහැ)
 
 System එක data කියවන්නේ `data/network.zip` file එකෙන්.
